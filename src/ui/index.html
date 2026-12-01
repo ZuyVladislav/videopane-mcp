@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VideoPane</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: var(--color-background-primary, #ffffff);
+      --bg-2: var(--color-background-secondary, #f6f8fa);
+      --bg-3: var(--color-background-tertiary, #eaeef2);
+      --text: var(--color-text-primary, #1f2328);
+      --muted: var(--color-text-secondary, #656d76);
+      --border: var(--color-border-primary, rgba(127, 127, 127, 0.24));
+      --accent: var(--color-accent-primary, #2563eb);
+      --accent-fg: #ffffff;
+      --ok: #16a34a;
+      --warn: #d97706;
+      --err: #dc2626;
+      --font-sans: var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+      --font-mono: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--color-background-primary, #0d1117);
+        --bg-2: var(--color-background-secondary, #161b22);
+        --bg-3: var(--color-background-tertiary, #21262d);
+        --text: var(--color-text-primary, #e6edf3);
+        --muted: var(--color-text-secondary, #9198a1);
+        --border: var(--color-border-primary, rgba(240, 246, 252, 0.14));
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.4;
+      overflow: hidden;
+    }
+
+    .shell {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .topbar {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-2);
+      min-width: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      font-size: 12px;
+      letter-spacing: 0.02em;
+      color: var(--accent);
+      flex: none;
+    }
+
+    .ext-pill {
+      flex: none;
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      background: rgba(37, 99, 235, 0.16);
+      color: var(--accent);
+    }
+
+    .file-title {
+      flex: 1 1 auto;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 600;
+      font-size: 13px;
+    }
+
+    .topbar-actions {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--bg-3);
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
+    }
+
+    button.primary:hover:not(:disabled) {
+      opacity: 0.92;
+      background: var(--accent);
+    }
+
+    button.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(37, 99, 235, 0.12);
+    }
+
+    .main {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .player-wrap {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .stage {
+      flex: 1 1 auto;
+      min-height: 180px;
+      position: relative;
+      background: #05070a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    video {
+      width: 100%;
+      height: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      outline: none;
+      background: #000;
+    }
+
+    .stage-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      text-align: center;
+      background: rgba(8, 10, 15, 0.88);
+      color: #f3f4f6;
+      gap: 10px;
+    }
+
+    .stage-overlay[hidden] {
+      display: none;
+    }
+
+    .progress-box {
+      width: min(360px, 90%);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .progress-track {
+      height: 8px;
+      width: 100%;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.25s ease;
+    }
+
+    .progress-meta {
+      font-size: 11.5px;
+      color: #cbd5e1;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .controls-bar {
+      flex: none;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 10px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-2);
+    }
+
+    .btn-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+
+    .sep {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+      margin: 0 2px;
+    }
+
+    .meta-bar {
+      flex: none;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .pill {
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--bg-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 11px;
+    }
+
+    .pill.muted {
+      color: var(--muted);
+    }
+
+    .snapshot-bar {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 10px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-2);
+    }
+
+    .snapshot-bar[hidden] {
+      display: none;
+    }
+
+    .snapshot-thumb {
+      height: 44px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: #000;
+    }
+
+    .picker-wrap {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .picker-wrap[hidden],
+    .player-wrap[hidden] {
+      display: none;
+    }
+
+    .panel {
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--bg-2);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .panel.warn {
+      border-color: rgba(217, 119, 6, 0.5);
+      background: rgba(217, 119, 6, 0.08);
+    }
+
+    .panel-title {
+      font-weight: 600;
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .path-form {
+      display: flex;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    input[type="text"] {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      outline: none;
+    }
+
+    input[type="text"]:focus {
+      border-color: var(--accent);
+    }
+
+    .roots-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .cwd-line {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--muted);
+      word-break: break-all;
+    }
+
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+
+    .list-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: var(--bg);
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .list-item:hover {
+      border-color: var(--accent);
+      background: var(--bg-3);
+    }
+
+    .item-tag {
+      flex: none;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: var(--bg-3);
+      color: var(--muted);
+    }
+
+    .item-tag.vid {
+      background: rgba(37, 99, 235, 0.14);
+      color: var(--accent);
+    }
+
+    .item-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 500;
+    }
+
+    .item-sub {
+      flex: none;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .statusbar {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 5px 10px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-2);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .status-msg {
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .status-msg.ok { color: var(--ok); }
+    .status-msg.err { color: var(--err); }
+  </style>
+</head>
+<body>
+  <div class="shell" id="dropZone">
+    <header class="topbar">
+      <div class="brand">VideoPane</div>
+      <span class="ext-pill" id="extBadge" hidden>AVI</span>
+      <div class="file-title" id="fileTitle" title="">Видео не выбрано</div>
+      <div class="topbar-actions">
+        <button type="button" id="btnTogglePicker">Открыть</button>
+        <button type="button" id="btnFfplay" disabled title="Открыть исходник в ffplay">ffplay</button>
+        <button type="button" id="btnSystem" disabled title="Открыть в системном плеере">Плеер ОС</button>
+        <button type="button" id="btnConvert" disabled title="Сохранить постоянный MP4 рядом с файлом">В MP4</button>
+      </div>
+    </header>
+
+    <main class="main">
+      <section class="player-wrap" id="playerWrap" hidden>
+        <div class="stage">
+          <video id="videoEl" controls playsinline preload="metadata"></video>
+          <div class="stage-overlay" id="stageOverlay" hidden>
+            <div id="overlayTitle" style="font-weight: 600; font-size: 14px;">Подготовка видео...</div>
+            <div class="progress-box" id="progressBox" hidden>
+              <div class="progress-track">
+                <div class="progress-fill" id="progressFill"></div>
+              </div>
+              <div class="progress-meta">
+                <span id="progressMode">ffmpeg</span>
+                <span id="progressPercent">0%</span>
+              </div>
+            </div>
+            <div id="overlayDesc" style="font-size: 12px; color: #cbd5e1; max-width: 380px;"></div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;" id="overlayActions">
+              <button type="button" id="btnOverlayFfplay">Открыть в ffplay</button>
+              <button type="button" id="btnOverlayPicker">Выбрать другой файл</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls-bar">
+          <div class="btn-group" id="speedGroup">
+            <button type="button" data-speed="0.5">0.5x</button>
+            <button type="button" data-speed="1" class="active">1x</button>
+            <button type="button" data-speed="1.25">1.25x</button>
+            <button type="button" data-speed="1.5">1.5x</button>
+            <button type="button" data-speed="2">2x</button>
+          </div>
+          <span class="sep"></span>
+          <div class="btn-group">
+            <button type="button" id="btnStepBack5">-5с</button>
+            <button type="button" id="btnStepFrameBack">-1 к</button>
+            <button type="button" id="btnStepFrameFwd">+1 к</button>
+            <button type="button" id="btnStepFwd5">+5с</button>
+          </div>
+          <span class="sep"></span>
+          <button type="button" id="btnSnapshot">Снимок PNG</button>
+        </div>
+
+        <div class="snapshot-bar" id="snapshotBar" hidden>
+          <img class="snapshot-thumb" id="snapshotImg" alt="Кадр" />
+          <div style="flex: 1 1 auto; min-width: 0; font-size: 11.5px;" id="snapshotInfo"></div>
+          <a id="snapshotDownload" download="frame.png" style="font-size: 12px; color: var(--accent);">Скачать PNG</a>
+          <button type="button" id="btnCloseSnapshot">Скрыть</button>
+        </div>
+
+        <div class="meta-bar" id="metaBar"></div>
+      </section>
+
+      <section class="picker-wrap" id="pickerWrap">
+        <div class="panel warn" id="viewerFallbackPanel" hidden>
+          <div class="panel-title">
+            <span id="viewerFallbackTitle">Файл передан из редактора</span>
+          </div>
+          <div id="viewerFallbackDesc" style="font-size: 12px;"></div>
+          <div class="list" id="matchedPathsList"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>Открыть видео по пути (AVI, MKV, WMV, MOV, TS, MP4...)</span>
+            <button type="button" id="btnBackToPlayer" hidden>К плееру</button>
+          </div>
+          <form class="path-form" id="pathForm">
+            <input type="text" id="pathInput" placeholder="C:\Videos\recording.avi или перетащите файл сюда" />
+            <button type="submit" class="primary">Открыть</button>
+          </form>
+        </div>
+
+        <div class="panel" id="recentPanel" hidden>
+          <div class="panel-title"><span>Недавние видео</span></div>
+          <div class="list" id="recentList"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>Проводник по дискам</span>
+            <button type="button" id="btnUpDir">Вверх</button>
+          </div>
+          <div class="roots-row" id="rootsRow"></div>
+          <div class="cwd-line" id="cwdLine"></div>
+          <div class="list" id="browseList"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="statusbar">
+      <div class="status-msg" id="statusMsg">Готов к воспроизведению</div>
+      <div style="display: flex; align-items: center; gap: 8px; flex: none;">
+        <span id="cacheInfo">Кэш: 0</span>
+        <button type="button" id="btnClearCache" style="padding: 2px 6px; font-size: 11px;">Очистить кэш</button>
+      </div>
+    </footer>
+  </div>
+  <!-- INLINE_SCRIPT -->
+</body>
+</html>

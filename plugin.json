@@ -1,0 +1,26 @@
+{
+  "name": "videopane-mcp",
+  "displayName": "VideoPane (AVI · MKV · WMV · MP4)",
+  "version": "0.1.0",
+  "description": "Local side-pane video player MCP App & Sidecar for Antigravity supporting .avi, .mkv, .wmv, .mov, .flv, .ts, .mpg, and native web formats via local ffprobe/ffmpeg transcoding and range streaming.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Vladislav Zyuzin"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "mcp-app",
+    "video",
+    "avi",
+    "mkv",
+    "ffmpeg",
+    "player",
+    "side-pane",
+    "windows"
+  ],
+  "suggestedPrompts": [
+    "Открой видео sample.avi сбоку в VideoPane",
+    "Покажи кликабельную карточку видео для ролика в проекте",
+    "Открой видеоплеер VideoPane для выбора файла"
+  ]
+}

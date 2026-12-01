@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VideoPane Card</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --vp-bg: var(--color-background-secondary, rgba(127, 127, 127, 0.08));
+      --vp-bg-hover: var(--color-background-tertiary, rgba(127, 127, 127, 0.14));
+      --vp-border: var(--color-border-primary, rgba(127, 127, 127, 0.24));
+      --vp-text: var(--color-text-primary, #1f2328);
+      --vp-muted: var(--color-text-secondary, #656d76);
+      --vp-accent: var(--color-accent-primary, #2563eb);
+      --vp-accent-text: #ffffff;
+      --vp-badge-bg: rgba(37, 99, 235, 0.14);
+      --vp-badge-text: #2563eb;
+      --vp-ok: #16a34a;
+      --vp-err: #dc2626;
+      --vp-font: var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+      --vp-mono: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --vp-text: var(--color-text-primary, #e6edf3);
+        --vp-muted: var(--color-text-secondary, #9da7b3);
+        --vp-badge-bg: rgba(96, 165, 250, 0.18);
+        --vp-badge-text: #60a5fa;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 4px 2px;
+      font-family: var(--vp-font);
+      font-size: 13px;
+      color: var(--vp-text);
+      background: transparent;
+    }
+
+    .card {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--vp-border);
+      background: var(--vp-bg);
+    }
+
+    .top-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .ext-badge {
+      flex: none;
+      min-width: 44px;
+      height: 36px;
+      padding: 0 8px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      background: var(--vp-badge-bg);
+      color: var(--vp-badge-text);
+    }
+
+    .meta {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .title {
+      font-weight: 600;
+      font-size: 13.5px;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .specs {
+      font-size: 11.5px;
+      color: var(--vp-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .path-line {
+      font-family: var(--vp-mono);
+      font-size: 11px;
+      color: var(--vp-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .note {
+      font-size: 12px;
+      color: var(--vp-text);
+      opacity: 0.9;
+      padding: 4px 8px;
+      border-left: 2px solid var(--vp-accent);
+      background: rgba(127, 127, 127, 0.07);
+      border-radius: 0 6px 6px 0;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid var(--vp-border);
+      background: transparent;
+      color: var(--vp-text);
+      border-radius: 7px;
+      padding: 5px 10px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--vp-bg-hover);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+
+    button.primary {
+      background: var(--vp-accent);
+      border-color: var(--vp-accent);
+      color: var(--vp-accent-text);
+    }
+
+    button.primary:hover:not(:disabled) {
+      opacity: 0.92;
+      background: var(--vp-accent);
+    }
+
+    .status {
+      margin-left: auto;
+      font-size: 11.5px;
+      color: var(--vp-muted);
+    }
+
+    .status.ok {
+      color: var(--vp-ok);
+    }
+
+    .status.err {
+      color: var(--vp-err);
+    }
+  </style>
+</head>
+<body>
+  <div class="card" id="card">
+    <div class="top-row">
+      <div class="ext-badge" id="extBadge">VIDEO</div>
+      <div class="meta">
+        <div class="title" id="titleEl">Загрузка видео...</div>
+        <div class="specs" id="specsEl"></div>
+        <div class="path-line" id="pathEl"></div>
+      </div>
+    </div>
+    <div class="note" id="noteEl" hidden></div>
+    <div class="actions">
+      <button type="button" class="primary" id="btnOpenPane">Подготовить в VideoPane</button>
+      <button type="button" id="btnFfplay">Открыть в ffplay</button>
+      <button type="button" id="btnSystem">Системный плеер</button>
+      <button type="button" id="btnConvert">Сохранить MP4</button>
+      <span class="status" id="statusEl"></span>
+    </div>
+  </div>
+  <!-- INLINE_SCRIPT -->
+</body>
+</html>

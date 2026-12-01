@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-linux:
+    name: Linux (Node 22 + ffmpeg)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build single-file UI bundles
+        run: npm run build
+
+      - name: Run unit, HTTP Range & MCP E2E tests
+        run: npm test
+
+  test-windows:
+    name: Windows (Node 22 + ffmpeg)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Ensure ffmpeg is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+          }
+          ffmpeg -version | Select-Object -First 2
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build single-file UI bundles
+        run: npm run build
+
+      - name: Run unit, HTTP Range & MCP E2E tests
+        run: npm test

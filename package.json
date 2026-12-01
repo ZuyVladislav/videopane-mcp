@@ -1,0 +1,47 @@
+{
+  "name": "videopane-mcp",
+  "version": "0.1.0",
+  "description": "Side-pane video player MCP App & Sidecar for Antigravity supporting AVI, MKV, WMV, MOV, FLV, TS, MP4, WebM via local ffmpeg/ffprobe.",
+  "license": "Apache-2.0",
+  "author": "Vladislav Zyuzin",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZuyVladislav/videopane-mcp.git"
+  },
+  "homepage": "https://github.com/ZuyVladislav/videopane-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/ZuyVladislav/videopane-mcp/issues"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-app",
+    "sep-1865",
+    "antigravity",
+    "video-player",
+    "avi",
+    "mkv",
+    "ffmpeg",
+    "side-pane"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "type": "module",
+  "bin": {
+    "videopane-mcp": "./src/server.mjs"
+  },
+  "scripts": {
+    "build:ui": "node src/ui/build-ui.mjs",
+    "build": "npm run build:ui",
+    "start": "node src/server.mjs",
+    "test": "node --test tests/test_videopane.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
