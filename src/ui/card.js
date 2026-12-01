@@ -9,7 +9,6 @@ const el = {
   extBadge: document.getElementById('extBadge'),
   title: document.getElementById('titleEl'),
   specs: document.getElementById('specsEl'),
-  path: document.getElementById('pathEl'),
   note: document.getElementById('noteEl'),
   status: document.getElementById('statusEl'),
   btnOpenPane: document.getElementById('btnOpenPane'),
@@ -59,15 +58,14 @@ function renderCard(data) {
   cardData = data;
   el.extBadge.textContent = (data.extension || 'VID').toUpperCase();
   el.title.textContent = data.title || data.name || data.fileName || 'Видео';
-  el.path.textContent = data.path;
+  el.title.title = data.path;
 
   const parts = [];
-  if (data.width && data.height) parts.push(`${data.width}x${data.height}`);
+  if (data.width && data.height) parts.push(`${data.width}×${data.height}`);
   if (data.durationSec) parts.push(formatDuration(data.durationSec));
   if (data.fps) parts.push(`${Number(data.fps).toFixed(data.fps % 1 === 0 ? 0 : 1)} fps`);
-  if (data.vcodec) parts.push(data.acodec ? `${data.vcodec} / ${data.acodec}` : data.vcodec);
+  if (data.vcodec) parts.push(data.vcodec);
   if (data.size) parts.push(formatBytes(data.size));
-  parts.push(data.strategy === 'direct' ? 'прямой поток' : 'транскод в MP4');
   el.specs.textContent = parts.join(' · ');
 
   if (data.note) {
@@ -107,9 +105,7 @@ app.ontoolresult = (result) => {
   }
 };
 
-app.onhostcontextchanged = (ctx) => {
-  applyThemeContext(ctx);
-};
+app.onhostcontextchanged = (ctx) => applyThemeContext(ctx);
 
 async function runAction(label, toolName, args) {
   if (!cardData?.path) return;
@@ -123,47 +119,46 @@ async function runAction(label, toolName, args) {
     }
     const sc = res?.structuredContent || {};
     if (toolName === 'videopane_ui_open') {
-      setStatus(sc.status === 'ready' ? 'Готово в VideoPane' : `Подготовка (${sc.progress?.percent ?? 0}%)`, 'ok');
+      setStatus(sc.status === 'ready' ? 'Готово' : `${sc.progress?.percent ?? 0}%`, 'ok');
     } else if (toolName === 'videopane_ui_convert') {
       setStatus(`Сохранено: ${sc.outputPath ? sc.outputPath.split(/[/\\]/).pop() : 'MP4'}`, 'ok');
     } else {
-      setStatus(`Открыто (${sc.launcher || 'ok'})`, 'ok');
+      setStatus('Открыто', 'ok');
     }
   } catch (err) {
-    setStatus(err?.message || 'Ошибка выполнения', 'err');
+    setStatus(err?.message || 'Ошибка', 'err');
   } finally {
     setBusy(false);
   }
 }
 
 el.btnOpenPane.addEventListener('click', () => {
-  runAction('Подготовка потока...', 'videopane_ui_open', {
+  runAction('Подготовка...', 'videopane_ui_open', {
     path: cardData.path,
     wait_ms: 4000,
   });
 });
 
 el.btnFfplay.addEventListener('click', () => {
-  runAction('Запуск ffplay...', 'videopane_ui_open_system', {
+  runAction('Запуск...', 'videopane_ui_open_system', {
     path: cardData.path,
     ffplay: true,
   });
 });
 
 el.btnSystem.addEventListener('click', () => {
-  runAction('Запуск плеера...', 'videopane_ui_open_system', {
+  runAction('Запуск...', 'videopane_ui_open_system', {
     path: cardData.path,
     ffplay: false,
   });
 });
 
 el.btnConvert.addEventListener('click', () => {
-  runAction('Конвертация в MP4...', 'videopane_ui_convert', {
+  runAction('Экспорт...', 'videopane_ui_convert', {
     path: cardData.path,
   });
 });
 
 app.connect().then(() => {
-  const ctx = app.getHostContext?.();
-  applyThemeContext(ctx);
+  applyThemeContext(app.getHostContext?.());
 }).catch(() => {});

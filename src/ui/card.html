@@ -7,27 +7,24 @@
   <style>
     :root {
       color-scheme: light dark;
-      --vp-bg: var(--color-background-secondary, rgba(127, 127, 127, 0.08));
-      --vp-bg-hover: var(--color-background-tertiary, rgba(127, 127, 127, 0.14));
-      --vp-border: var(--color-border-primary, rgba(127, 127, 127, 0.24));
+      --vp-bg: var(--color-background-secondary, #f7f8fa);
+      --vp-hover: var(--color-background-tertiary, rgba(128, 128, 128, 0.1));
+      --vp-border: var(--color-border-primary, rgba(128, 128, 128, 0.18));
       --vp-text: var(--color-text-primary, #1f2328);
-      --vp-muted: var(--color-text-secondary, #656d76);
-      --vp-accent: var(--color-accent-primary, #2563eb);
-      --vp-accent-text: #ffffff;
-      --vp-badge-bg: rgba(37, 99, 235, 0.14);
-      --vp-badge-text: #2563eb;
+      --vp-muted: var(--color-text-secondary, #6e7781);
       --vp-ok: #16a34a;
       --vp-err: #dc2626;
-      --vp-font: var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+      --vp-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
       --vp-mono: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
     }
 
     @media (prefers-color-scheme: dark) {
       :root {
+        --vp-bg: var(--color-background-secondary, #1f2125);
+        --vp-hover: var(--color-background-tertiary, rgba(255, 255, 255, 0.08));
+        --vp-border: var(--color-border-primary, rgba(255, 255, 255, 0.11));
         --vp-text: var(--color-text-primary, #e6edf3);
-        --vp-muted: var(--color-text-secondary, #9da7b3);
-        --vp-badge-bg: rgba(96, 165, 250, 0.18);
-        --vp-badge-text: #60a5fa;
+        --vp-muted: var(--color-text-secondary, #8b949e);
       }
     }
 
@@ -37,45 +34,47 @@
 
     body {
       margin: 0;
-      padding: 4px 2px;
+      padding: 2px 0;
       font-family: var(--vp-font);
-      font-size: 13px;
+      font-size: 12.5px;
       color: var(--vp-text);
       background: transparent;
+      -webkit-font-smoothing: antialiased;
     }
 
     .card {
       display: flex;
       flex-direction: column;
       gap: 8px;
-      padding: 10px 12px;
-      border-radius: 10px;
+      padding: 9px 11px;
+      border-radius: 8px;
       border: 1px solid var(--vp-border);
       background: var(--vp-bg);
     }
 
     .top-row {
       display: flex;
-      align-items: flex-start;
-      gap: 10px;
+      align-items: center;
+      gap: 9px;
       min-width: 0;
     }
 
-    .ext-badge {
+    .file-icon {
       flex: none;
-      min-width: 44px;
-      height: 36px;
-      padding: 0 8px;
-      border-radius: 8px;
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      border: 1px solid var(--vp-border);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-weight: 700;
-      font-size: 11px;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      background: var(--vp-badge-bg);
-      color: var(--vp-badge-text);
+      color: var(--vp-muted);
+      background: transparent;
+    }
+
+    .file-icon svg {
+      width: 15px;
+      height: 15px;
     }
 
     .meta {
@@ -83,30 +82,37 @@
       min-width: 0;
       display: flex;
       flex-direction: column;
-      gap: 3px;
+      gap: 1px;
+    }
+
+    .title-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
     }
 
     .title {
-      font-weight: 600;
-      font-size: 13.5px;
-      line-height: 1.25;
+      font-weight: 500;
+      font-size: 13px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
-    .specs {
-      font-size: 11.5px;
+    .ext-text {
+      flex: none;
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
       color: var(--vp-muted);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      align-items: center;
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--vp-border);
     }
 
-    .path-line {
-      font-family: var(--vp-mono);
-      font-size: 11px;
+    .specs {
+      font-size: 11.5px;
       color: var(--vp-muted);
       white-space: nowrap;
       overflow: hidden;
@@ -114,87 +120,88 @@
     }
 
     .note {
-      font-size: 12px;
-      color: var(--vp-text);
-      opacity: 0.9;
-      padding: 4px 8px;
-      border-left: 2px solid var(--vp-accent);
-      background: rgba(127, 127, 127, 0.07);
-      border-radius: 0 6px 6px 0;
+      font-size: 11.5px;
+      color: var(--vp-muted);
+      padding-left: 8px;
+      border-left: 2px solid var(--vp-border);
     }
 
     .actions {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: 4px;
       align-items: center;
     }
 
     button {
       appearance: none;
-      border: 1px solid var(--vp-border);
+      border: 1px solid transparent;
       background: transparent;
-      color: var(--vp-text);
-      border-radius: 7px;
-      padding: 5px 10px;
+      color: var(--vp-muted);
+      border-radius: 5px;
+      height: 25px;
+      padding: 0 8px;
       font: inherit;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 500;
       cursor: pointer;
-      transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+      transition: background 0.1s ease, color 0.1s ease, opacity 0.1s ease;
     }
 
     button:hover:not(:disabled) {
-      background: var(--vp-bg-hover);
+      background: var(--vp-hover);
+      color: var(--vp-text);
     }
 
     button:disabled {
-      opacity: 0.55;
+      opacity: 0.45;
       cursor: default;
     }
 
     button.primary {
-      background: var(--vp-accent);
-      border-color: var(--vp-accent);
-      color: var(--vp-accent-text);
+      background: var(--vp-text);
+      color: var(--vp-bg);
     }
 
     button.primary:hover:not(:disabled) {
-      opacity: 0.92;
-      background: var(--vp-accent);
+      background: var(--vp-text);
+      color: var(--vp-bg);
+      opacity: 0.86;
     }
 
     .status {
       margin-left: auto;
-      font-size: 11.5px;
+      font-size: 11px;
       color: var(--vp-muted);
     }
 
-    .status.ok {
-      color: var(--vp-ok);
-    }
-
-    .status.err {
-      color: var(--vp-err);
-    }
+    .status.ok { color: var(--vp-ok); }
+    .status.err { color: var(--vp-err); }
   </style>
 </head>
 <body>
   <div class="card" id="card">
     <div class="top-row">
-      <div class="ext-badge" id="extBadge">VIDEO</div>
+      <div class="file-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="4" width="20" height="16" rx="2.5"></rect>
+          <polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"></polygon>
+        </svg>
+      </div>
       <div class="meta">
-        <div class="title" id="titleEl">Загрузка видео...</div>
+        <div class="title-row">
+          <div class="title" id="titleEl">Загрузка...</div>
+          <span class="ext-text" id="extBadge">AVI</span>
+        </div>
         <div class="specs" id="specsEl"></div>
-        <div class="path-line" id="pathEl"></div>
       </div>
     </div>
     <div class="note" id="noteEl" hidden></div>
     <div class="actions">
-      <button type="button" class="primary" id="btnOpenPane">Подготовить в VideoPane</button>
-      <button type="button" id="btnFfplay">Открыть в ffplay</button>
-      <button type="button" id="btnSystem">Системный плеер</button>
-      <button type="button" id="btnConvert">Сохранить MP4</button>
+      <button type="button" class="primary" id="btnOpenPane">Подготовить</button>
+      <button type="button" id="btnFfplay">ffplay</button>
+      <button type="button" id="btnSystem">Плеер ОС</button>
+      <button type="button" id="btnConvert">В MP4</button>
       <span class="status" id="statusEl"></span>
     </div>
   </div>

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { ALL_VIDEO_EXTENSIONS, getExtension, getMimeType, isSupportedVideo } from './formats.mjs';
 import {
@@ -513,9 +514,14 @@ export class VideoBroker {
   }
 
   async openUploadedBlob(fileName, buffer) {
-    const safeName = path.basename(String(fileName || 'video.avi')).replace(/[^\w.\- ()\u0400-\u04FF]/g, '_');
-    const target = path.join(this.uploadsDir, `${Date.now()}_${safeName}`);
-    fs.writeFileSync(target, buffer);
+    const safeName = path.basename(String(fileName || 'video.avi')).replace(/[^\w.\- ()\u0400-\u04FF]/g, '_') || 'video.avi';
+    const hash = crypto.createHash('sha1').update(buffer).digest('hex').slice(0, 12);
+    const dir = path.join(this.uploadsDir, hash);
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, safeName);
+    if (!fs.existsSync(target) || fs.statSync(target).size !== buffer.length) {
+      fs.writeFileSync(target, buffer);
+    }
     return this.open(target, { waitReadyMs: 6000 });
   }
 

@@ -162,6 +162,15 @@ export function clearCacheDir(cacheDir, preserveFiles = new Set()) {
     if (preserveFiles.has(full)) continue;
     try {
       const st = fs.statSync(full);
+      if (st.isDirectory()) {
+        const sub = clearCacheDir(full, preserveFiles);
+        removedFiles += sub.removedFiles;
+        freedBytes += sub.freedBytes;
+        try {
+          if (fs.readdirSync(full).length === 0) fs.rmdirSync(full);
+        } catch {}
+        continue;
+      }
       if (!st.isFile()) continue;
       fs.unlinkSync(full);
       removedFiles += 1;
