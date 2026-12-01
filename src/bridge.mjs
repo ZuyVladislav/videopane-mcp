@@ -199,6 +199,42 @@ export async function startSidecarBridge({ broker, dataDir }) {
       return;
     }
 
+    if (req.method === 'GET' && urlPath.startsWith('/api/hls/')) {
+      const rest = urlPath.slice('/api/hls/'.length);
+      const slash = rest.indexOf('/');
+      if (slash <= 0) {
+        sendJson(res, 404, { ok: false, error: 'Invalid HLS path' });
+        return;
+      }
+      const id = decodeURIComponent(rest.slice(0, slash));
+      const fileName = decodeURIComponent(rest.slice(slash + 1));
+      if (!/^(index\.m3u8|seg_\d+\.ts)$/.test(fileName)) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden HLS artifact' });
+        return;
+      }
+      const target = broker.getHlsFileTarget(id, fileName);
+      if (!target) {
+        sendJson(res, 404, { ok: false, error: 'HLS file not ready' });
+        return;
+      }
+      try {
+        if (fileName.endsWith('.m3u8')) {
+          const buf = fs.readFileSync(target.path);
+          res.writeHead(200, corsHeaders({
+            'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+            'Content-Length': buf.length,
+            'Cache-Control': 'no-store',
+          }));
+          res.end(buf);
+        } else {
+          serveRangeFile(req, res, target.path, 'video/mp2t');
+        }
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: err?.message || String(err) });
+      }
+      return;
+    }
+
     if (req.method === 'GET' && urlPath.startsWith('/api/stream/')) {
       const id = decodeURIComponent(urlPath.slice('/api/stream/'.length));
       const target = broker.getPlayableTarget(id);

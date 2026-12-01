@@ -19,9 +19,9 @@ Electron / Chromium-based AI IDEs (including Antigravity) natively play H.264/VP
 - **Automatic Playback Strategy (`direct` / `remux` / `transcode`):**
   - **`direct`:** Native Chromium-compatible `.mp4` / `.m4v` / `.webm` / `.ogv` files stream straight from disk with zero conversion.
   - **`remux`:** Containers such as `.mkv`, `.mov`, `.ts`, or `.avi` that already hold H.264 + AAC/MP3 are remuxed into a fast-start MP4 (`-c copy -movflags +faststart`) in milliseconds without re-encoding.
-  - **`transcode`:** Legacy codecs (`mpeg4`, `XVID`, `divx`, `mjpeg`, `wmv3`, `pcm_s16le`, etc.) are fast-transcoded in the background via local `ffmpeg` using NVIDIA **`h264_nvenc`** (when available) with automatic fallback to **`libx264`** + **`aac`** and live progress polling.
-- **Full `HTTP 206 Partial Content` Seeking:** Streams video over an authenticated `127.0.0.1` HTTP bridge (or Sidecar proxy) with proper `Content-Range` and `Accept-Ranges: bytes` support so scrubbing and jumping across large videos work smoothly.
-- **2 GiB LRU Cache + Permanent MP4 Export:** Remuxed/transcoded files are keyed by path, size, and `mtimeMs`, cached up to 2 GiB (auto-pruned by least recent access), and can be exported permanently alongside the source video.
+  - **`transcode` (Instant-Start HLS):** Legacy codecs (`mpeg4`, `XVID`, `divx`, `mjpeg`, `wmv3`, `pcm_s16le`, etc.) are transcoded into 2-second MPEG-TS HLS segments (`h264_nvenc` with automatic fallback to `libx264` + `aac`) and played via bundled **`hls.js`** as soon as the first segment finishes encoding — even multi-gigabyte `.avi` files start playing within ~1 second while the rest encodes in the background.
+- **Smooth Seeking (`HTTP 206` & HLS):** Native/remuxed MP4/WebM streams via `HTTP 206 Partial Content` (`Content-Range` + `Accept-Ranges: bytes`); transcoded streams use 2-second keyframe-aligned HLS VOD/event playlists.
+- **2 GiB LRU Cache + Fast MP4 Export:** Both `.mp4` and `.hls` caches are tracked up to 2 GiB (auto-pruned by least recent access). Exporting a permanent `.mp4` copy reuses finished HLS segments (`-c copy`) when cached.
 - **Interactive Side-Pane & Inline Chat Card UI:**
   - HTML5 `<video>` player with speed presets (`0.5x`, `1x`, `1.25x`, `1.5x`, `2x`), frame-accurate stepping (`-1 / +1 frame`, `-5s / +5s`), live transcode progress bar, and `ffprobe` metadata pills.
   - One-click **PNG frame capture** at the current timestamp (with instant download) and visual snapshot tool (`videopane_snapshot`) so the AI agent can inspect a video frame too.

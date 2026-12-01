@@ -39,6 +39,7 @@
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@modelcontextprotocol/sdk": "^1.27.1",
+    "hls.js": "^1.7.4",
     "zod": "^4.3.6"
   },
   "devDependencies": {

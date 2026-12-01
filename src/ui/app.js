@@ -5,6 +5,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 import { ReadResourceResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import Hls from 'hls.js';
 
 const IS_SIDECAR = typeof window !== 'undefined' && window.__VIDEOPANE_TRANSPORT__ === 'sidecar';
 const SPEED_STEPS = [1, 1.25, 1.5, 2, 0.5];
@@ -32,6 +33,8 @@ const el = {
   menuClearCache: document.getElementById('menuClearCache'),
 
   playerWrap: document.getElementById('playerWrap'),
+  bgTranscodeBar: document.getElementById('bgTranscodeBar'),
+  bgTranscodeFill: document.getElementById('bgTranscodeFill'),
   video: document.getElementById('videoEl'),
   stageOverlay: document.getElementById('stageOverlay'),
   overlayTitle: document.getElementById('overlayTitle'),
@@ -68,6 +71,7 @@ const el = {
 let app = null;
 let currentState = null;
 let loadedStreamKey = null;
+let hlsInstance = null;
 let pickerMode = false;
 let browseDir = null;
 let browseParent = null;
@@ -147,15 +151,32 @@ async function callTool(name, args = {}) {
   return res?.structuredContent ?? {};
 }
 
-function buildStreamUrl(state) {
-  if (!state?.id) return '';
+function buildPlaybackTarget(state) {
+  if (!state?.id) return null;
+  if (state.streamMode === 'hls' && state.hlsPath) {
+    if (IS_SIDECAR) {
+      return { mode: 'hls', url: `./api/hls/${encodeURIComponent(state.id)}/index.m3u8`, token: '' };
+    }
+    if (state.bridge?.origin && state.bridge?.token) {
+      return {
+        mode: 'hls',
+        url: `${state.bridge.origin}/api/hls/${encodeURIComponent(state.id)}/index.m3u8`,
+        token: state.bridge.token,
+      };
+    }
+    return null;
+  }
   if (IS_SIDECAR) {
-    return `./api/stream/${encodeURIComponent(state.id)}?v=${encodeURIComponent(state.id)}`;
+    return { mode: 'range', url: `./api/stream/${encodeURIComponent(state.id)}?v=${encodeURIComponent(state.id)}`, token: '' };
   }
   if (state.bridge?.origin && state.bridge?.token) {
-    return `${state.bridge.origin}/api/stream/${encodeURIComponent(state.id)}?token=${encodeURIComponent(state.bridge.token)}`;
+    return {
+      mode: 'range',
+      url: `${state.bridge.origin}/api/stream/${encodeURIComponent(state.id)}?token=${encodeURIComponent(state.bridge.token)}`,
+      token: state.bridge.token,
+    };
   }
-  return '';
+  return null;
 }
 
 function buildFrameUrl(state, timeSec) {
@@ -189,8 +210,16 @@ function schedulePoll(ms = 350) {
   }, ms);
 }
 
+function destroyHls() {
+  if (hlsInstance) {
+    hlsInstance.destroy();
+    hlsInstance = null;
+  }
+}
+
 function resetVideoElement() {
   loadedStreamKey = null;
+  destroyHls();
   el.video.pause();
   el.video.removeAttribute('src');
   el.video.load();
@@ -216,6 +245,10 @@ function renderMeta(state) {
   if (state.fps) summary.push(`${Number(state.fps).toFixed(state.fps % 1 === 0 ? 0 : 1)} fps`);
   if (state.vcodec) summary.push(state.vcodec);
   if (state.size) summary.push(formatBytes(state.size));
+  if (state.playableReady && state.status === 'transcoding') {
+    const pct = Math.max(0, Math.min(99, Number(state.progress?.percent ?? 0)));
+    summary.push(`поток ${pct}%`);
+  }
   el.metaInline.textContent = summary.length ? `· ${summary.join(' · ')}` : '';
 
   const tech = [];
@@ -397,24 +430,9 @@ function applyState(state, { forceShowPlayer = false } = {}) {
   setPickerVisible(pickerMode);
   renderMeta(state);
 
-  if (state.status === 'transcoding' || state.status === 'probing') {
-    const pct = Math.max(0, Math.min(100, Number(state.progress?.percent ?? 0)));
-    el.stageOverlay.hidden = false;
-    el.progressBox.hidden = false;
-    el.overlayTitle.textContent = state.strategy === 'remux'
-      ? 'Перепаковка в MP4...'
-      : 'Подготовка видеопотока...';
-    el.progressFill.style.width = `${pct}%`;
-    const speedPart = state.progress?.speed ? ` · ${state.progress.speed}` : '';
-    el.progressMode.textContent = `${state.progress?.encoder || state.strategy || 'ffmpeg'}${speedPart}`;
-    el.progressPercent.textContent = `${pct}%`;
-    el.overlayDesc.textContent = 'Файл кэшируется локально для плавной перемотки.';
-    schedulePoll(350);
-    return;
-  }
-
   if (state.status === 'error') {
     stopPoll();
+    el.bgTranscodeBar.hidden = true;
     resetVideoElement();
     el.stageOverlay.hidden = false;
     el.progressBox.hidden = true;
@@ -423,11 +441,11 @@ function applyState(state, { forceShowPlayer = false } = {}) {
     return;
   }
 
-  stopPoll();
   if (state.playableReady) {
-    const streamUrl = buildStreamUrl(state);
-    const nextKey = `${state.id}:${streamUrl}`;
-    if (!streamUrl) {
+    const target = buildPlaybackTarget(state);
+    if (!target) {
+      stopPoll();
+      el.bgTranscodeBar.hidden = true;
       el.stageOverlay.hidden = false;
       el.progressBox.hidden = true;
       el.overlayTitle.textContent = 'Поток недоступен';
@@ -436,13 +454,78 @@ function applyState(state, { forceShowPlayer = false } = {}) {
     }
 
     el.stageOverlay.hidden = true;
+    const isBgTranscoding = state.status === 'transcoding';
+    if (isBgTranscoding) {
+      const pct = Math.max(0, Math.min(99, Number(state.progress?.percent ?? 0)));
+      el.bgTranscodeBar.hidden = false;
+      el.bgTranscodeFill.style.width = `${pct}%`;
+      schedulePoll(450);
+    } else {
+      el.bgTranscodeBar.hidden = true;
+      stopPoll();
+    }
+
+    const nextKey = `${state.id}:${target.mode}:${target.url}`;
     if (loadedStreamKey !== nextKey) {
       closeSnapshotBar();
+      destroyHls();
       loadedStreamKey = nextKey;
-      el.video.src = streamUrl;
+
+      if (target.mode === 'hls') {
+        if (Hls.isSupported()) {
+          hlsInstance = new Hls({
+            enableWorker: false,
+            lowLatencyMode: false,
+            maxBufferLength: 30,
+            xhrSetup: (xhr) => {
+              if (!IS_SIDECAR && target.token) {
+                xhr.setRequestHeader('Authorization', `Bearer ${target.token}`);
+              }
+            },
+          });
+          hlsInstance.on(Hls.Events.ERROR, (_ev, data) => {
+            if (!data?.fatal) return;
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              hlsInstance?.startLoad();
+            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              hlsInstance?.recoverMediaError();
+            } else {
+              showToast('Ошибка HLS-потока — попробуйте ffplay', 'err');
+            }
+          });
+          hlsInstance.loadSource(target.url);
+          hlsInstance.attachMedia(el.video);
+        } else if (el.video.canPlayType('application/vnd.apple.mpegurl')) {
+          el.video.src = target.token ? `${target.url}?token=${encodeURIComponent(target.token)}` : target.url;
+        } else {
+          showToast('MSE/HLS не поддерживается браузером', 'err');
+        }
+      } else {
+        el.video.src = target.url;
+      }
       el.video.playbackRate = SPEED_STEPS[speedIdx] || 1;
     }
+    return;
   }
+
+  el.bgTranscodeBar.hidden = true;
+  if (state.status === 'transcoding' || state.status === 'probing') {
+    const pct = Math.max(0, Math.min(100, Number(state.progress?.percent ?? 0)));
+    el.stageOverlay.hidden = false;
+    el.progressBox.hidden = false;
+    el.overlayTitle.textContent = state.strategy === 'remux'
+      ? 'Перепаковка в MP4...'
+      : 'Запуск потока...';
+    el.progressFill.style.width = `${pct}%`;
+    const speedPart = state.progress?.speed ? ` · ${state.progress.speed}` : '';
+    el.progressMode.textContent = `${state.progress?.encoder || state.strategy || 'ffmpeg'}${speedPart}`;
+    el.progressPercent.textContent = `${pct}%`;
+    el.overlayDesc.textContent = 'Видео запустится сразу после подготовки первого 2-сек сегмента.';
+    schedulePoll(250);
+    return;
+  }
+
+  stopPoll();
 }
 
 async function openVideoPath(inputPath) {

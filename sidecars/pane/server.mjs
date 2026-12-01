@@ -143,7 +143,7 @@ export function createSidecarServer() {
 
     if (
       (req.method === 'POST' && (urlPath.endsWith('/api/call') || urlPath.endsWith('/api/upload-blob'))) ||
-      (req.method === 'GET' && (urlPath.includes('/api/stream/') || urlPath.includes('/api/frame/')))
+      (req.method === 'GET' && (urlPath.includes('/api/stream/') || urlPath.includes('/api/frame/') || urlPath.includes('/api/hls/')))
     ) {
       const bridge = readActiveBridge();
       if (!bridge) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 - 2026-12-01
+
+- **Instant-start HLS streaming:** Transcoded formats (`.avi`, Xvid/DivX, `.wmv`, etc.) now stream via 2-second keyframe-aligned MPEG-TS HLS segments (`temp_file` event playlist + bundled `hls.js` with `enableWorker: false` for strict MCP App CSP), starting playback as soon as the first 2s segment is ready while encoding continues in the background.
+- **Fast MP4 export from HLS cache:** `videopane_convert` remuxes completed HLS caches directly (`-c copy -bsf:a aac_adtstoasc`) without re-encoding.
+- **Native IDE UI polish:** Minimal 36px top bar, non-blocking background progress hairline, keyboard shortcuts (`Space`, `←`/`→`, `,`/`.`, `S`), clean deduplicated `antigravity-file://` upload names, and direct-path disk matching.
+
 ## 0.1.0 - 2026-12-01
 
 Initial public release of **VideoPane MCP**:

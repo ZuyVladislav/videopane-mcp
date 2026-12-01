@@ -116,7 +116,45 @@ export function makeCacheKey(filePath, size, mtimeMs) {
     .slice(0, 20);
 }
 
-export function pruneCacheDir(cacheDir, maxBytes = MAX_CACHE_BYTES, preserveFiles = new Set()) {
+export function dirSizeBytes(dirPath) {
+  if (!fs.existsSync(dirPath)) return 0;
+  let total = 0;
+  for (const name of fs.readdirSync(dirPath)) {
+    const full = path.join(dirPath, name);
+    try {
+      const st = fs.statSync(full);
+      total += st.isDirectory() ? dirSizeBytes(full) : st.size;
+    } catch {}
+  }
+  return total;
+}
+
+export function hasReadyHlsSegment(hlsDir) {
+  const m3u8 = path.join(hlsDir, 'index.m3u8');
+  if (!fs.existsSync(m3u8)) return false;
+  try {
+    const text = fs.readFileSync(m3u8, 'utf8');
+    const match = text.match(/^([^#\r\n]+\.ts)\s*$/m);
+    if (!match) return false;
+    const segPath = path.join(hlsDir, match[1].trim());
+    return fs.existsSync(segPath) && fs.statSync(segPath).size > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function isCompleteHlsCache(hlsDir) {
+  const m3u8 = path.join(hlsDir, 'index.m3u8');
+  if (!fs.existsSync(m3u8)) return false;
+  try {
+    const text = fs.readFileSync(m3u8, 'utf8');
+    return text.includes('#EXT-X-ENDLIST') && hasReadyHlsSegment(hlsDir);
+  } catch {
+    return false;
+  }
+}
+
+export function pruneCacheDir(cacheDir, maxBytes = MAX_CACHE_BYTES, preservePaths = new Set()) {
   if (!fs.existsSync(cacheDir)) return { freedBytes: 0, totalBytes: 0 };
   const entries = [];
   let totalBytes = 0;
@@ -124,16 +162,27 @@ export function pruneCacheDir(cacheDir, maxBytes = MAX_CACHE_BYTES, preserveFile
     const full = path.join(cacheDir, name);
     try {
       const st = fs.statSync(full);
-      if (!st.isFile()) continue;
-      totalBytes += st.size;
-      if (name.endsWith('.tmp.mp4')) {
-        // Stale temp file older than 30 min
-        if (Date.now() - st.mtimeMs > 30 * 60 * 1000 && !preserveFiles.has(full)) {
-          fs.unlinkSync(full);
-          totalBytes -= st.size;
+      const isTmp = name.includes('.tmp.') || name.endsWith('.tmp');
+      if (isTmp) {
+        const size = st.isDirectory() ? dirSizeBytes(full) : st.size;
+        totalBytes += size;
+        if (Date.now() - st.mtimeMs > 30 * 60 * 1000 && !preservePaths.has(full)) {
+          fs.rmSync(full, { recursive: true, force: true });
+          totalBytes -= size;
         }
         continue;
       }
+      if (st.isDirectory()) {
+        if (!name.endsWith('.hls')) continue;
+        const size = dirSizeBytes(full);
+        const m3u8 = path.join(full, 'index.m3u8');
+        const mStat = fs.existsSync(m3u8) ? fs.statSync(m3u8) : st;
+        totalBytes += size;
+        entries.push({ full, size, atimeMs: Math.max(mStat.atimeMs, mStat.mtimeMs) });
+        continue;
+      }
+      if (!st.isFile()) continue;
+      totalBytes += st.size;
       entries.push({ full, size: st.size, atimeMs: Math.max(st.atimeMs, st.mtimeMs) });
     } catch {}
   }
@@ -142,9 +191,9 @@ export function pruneCacheDir(cacheDir, maxBytes = MAX_CACHE_BYTES, preserveFile
     entries.sort((a, b) => a.atimeMs - b.atimeMs);
     for (const item of entries) {
       if (totalBytes <= maxBytes) break;
-      if (preserveFiles.has(item.full)) continue;
+      if (preservePaths.has(item.full)) continue;
       try {
-        fs.unlinkSync(item.full);
+        fs.rmSync(item.full, { recursive: true, force: true });
         totalBytes -= item.size;
         freedBytes += item.size;
       } catch {}
@@ -180,36 +229,27 @@ export function clearCacheDir(cacheDir, preserveFiles = new Set()) {
   return { removedFiles, freedBytes };
 }
 
-function buildFfmpegArgs({ inputPath, outputPath, mode, probe, encoder }) {
+function buildFfmpegArgs({ inputPath, outputPath, mode, probe, encoder, hlsDir = null }) {
   const args = ['-hide_banner', '-y', '-fflags', '+genpts', '-i', inputPath];
   const hasAudio = probe?.hasAudio !== false;
 
   if (mode === 'remux') {
     args.push('-c:v', 'copy');
-    if (hasAudio) {
-      if (probe?.compat?.copyAudio) {
-        args.push('-c:a', 'copy');
-      } else {
-        args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2');
-      }
-    } else {
-      args.push('-an');
-    }
-    args.push('-movflags', '+faststart', '-f', 'mp4', outputPath);
-    return args;
-  }
-
-  // Ensure even dimensions for H.264 yuv420p (older AVI captures sometimes have odd widths/heights)
-  args.push('-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2');
-
-  if (encoder === 'h264_nvenc') {
-    args.push('-c:v', 'h264_nvenc', '-preset', 'p3', '-rc', 'vbr', '-cq', '21', '-b:v', '0', '-pix_fmt', 'yuv420p');
   } else {
-    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p');
+    // Ensure even dimensions for H.264 yuv420p (older AVI captures sometimes have odd widths/heights)
+    args.push('-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2');
+    if (encoder === 'h264_nvenc') {
+      args.push('-c:v', 'h264_nvenc', '-preset', 'p3', '-rc', 'vbr', '-cq', '21', '-b:v', '0', '-pix_fmt', 'yuv420p');
+    } else {
+      args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p');
+    }
+    if (hlsDir) {
+      args.push('-force_key_frames', 'expr:gte(t,n_forced*2)');
+    }
   }
 
   if (hasAudio) {
-    if (probe?.compat?.copyAudio) {
+    if (probe?.compat?.copyAudio && !(hlsDir && probe?.acodec === 'mp3')) {
       args.push('-c:a', 'copy');
     } else {
       args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2');
@@ -218,13 +258,27 @@ function buildFfmpegArgs({ inputPath, outputPath, mode, probe, encoder }) {
     args.push('-an');
   }
 
-  args.push('-movflags', '+faststart', '-f', 'mp4', outputPath);
+  if (hlsDir) {
+    const m3u8Out = path.join(hlsDir, 'index.m3u8').replace(/\\/g, '/');
+    const segPattern = path.join(hlsDir, 'seg_%05d.ts').replace(/\\/g, '/');
+    args.push(
+      '-f', 'hls',
+      '-hls_time', '2',
+      '-hls_list_size', '0',
+      '-hls_playlist_type', 'event',
+      '-hls_flags', 'temp_file',
+      '-hls_segment_filename', segPattern,
+      m3u8Out
+    );
+  } else {
+    args.push('-movflags', '+faststart', '-f', 'mp4', outputPath);
+  }
   return args;
 }
 
-export function runFfmpegAttempt({ inputPath, outputPath, mode, probe, encoder, durationSec, onProgress }) {
+export function runFfmpegAttempt({ inputPath, outputPath = '', mode, probe, encoder, durationSec, hlsDir = null, onProgress }) {
   const { ffmpeg } = getBinaries();
-  const args = ['-progress', 'pipe:1', '-nostats', ...buildFfmpegArgs({ inputPath, outputPath, mode, probe, encoder })];
+  const args = ['-progress', 'pipe:1', '-nostats', ...buildFfmpegArgs({ inputPath, outputPath, mode, probe, encoder, hlsDir })];
   const child = spawn(ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 
   let stderrTail = '';
@@ -306,4 +360,16 @@ export async function extractFramePng(filePath, timeSec = 0) {
       }
     });
   });
+}
+
+export async function remuxHlsToMp4(m3u8Path, outputPath, { hasAudio = true } = {}) {
+  const { ffmpeg } = getBinaries();
+  const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', m3u8Path, '-c:v', 'copy'];
+  if (hasAudio) {
+    args.push('-c:a', 'copy', '-bsf:a', 'aac_adtstoasc');
+  } else {
+    args.push('-an');
+  }
+  args.push('-movflags', '+faststart', '-f', 'mp4', outputPath);
+  await execFileAsync(ffmpeg, args, { timeout: 120000, maxBuffer: 2 * 1024 * 1024, windowsHide: true });
 }

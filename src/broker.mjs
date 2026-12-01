@@ -6,11 +6,15 @@ import { spawn } from 'node:child_process';
 import { ALL_VIDEO_EXTENSIONS, getExtension, getMimeType, isSupportedVideo } from './formats.mjs';
 import {
   clearCacheDir,
+  dirSizeBytes,
   extractFramePng,
   getBinaries,
+  hasReadyHlsSegment,
+  isCompleteHlsCache,
   makeCacheKey,
   probeVideo,
   pruneCacheDir,
+  remuxHlsToMp4,
   runFfmpegAttempt,
 } from './transcoder.mjs';
 
@@ -299,6 +303,12 @@ export class VideoBroker {
         recent: this.recent,
       };
     }
+    const playableReady =
+      job.status !== 'error' &&
+      (job.streamMode === 'hls'
+        ? Boolean(job.hlsDir && hasReadyHlsSegment(job.hlsDir))
+        : job.status === 'ready' && Boolean(job.playablePath && fs.existsSync(job.playablePath)));
+
     return {
       open: true,
       id: job.id,
@@ -318,9 +328,11 @@ export class VideoBroker {
       status: job.status, // 'probing' | 'transcoding' | 'ready' | 'error'
       progress: job.progress,
       error: job.error || null,
-      playableReady: job.status === 'ready' && Boolean(job.playablePath && fs.existsSync(job.playablePath)),
-      streamMime: job.streamMime,
+      playableReady,
+      streamMode: job.streamMode || 'range',
+      streamMime: job.streamMode === 'hls' ? 'application/vnd.apple.mpegurl' : job.streamMime,
       streamPath: `/api/stream/${encodeURIComponent(job.id)}`,
+      hlsPath: job.streamMode === 'hls' ? `/api/hls/${encodeURIComponent(job.id)}/index.m3u8` : null,
       bridge: this.bridgeInfo ? { origin: `http://127.0.0.1:${this.bridgeInfo.port}`, token: this.bridgeInfo.token } : null,
       cache: this.getCacheStats(),
       recent: this.recent,
@@ -333,10 +345,14 @@ export class VideoBroker {
     if (fs.existsSync(this.cacheDir)) {
       for (const name of fs.readdirSync(this.cacheDir)) {
         try {
-          const st = fs.statSync(path.join(this.cacheDir, name));
+          const full = path.join(this.cacheDir, name);
+          const st = fs.statSync(full);
           if (st.isFile() && name.endsWith('.mp4')) {
             files += 1;
             bytes += st.size;
+          } else if (st.isDirectory() && name.endsWith('.hls')) {
+            files += 1;
+            bytes += dirSizeBytes(full);
           }
         } catch {}
       }
@@ -349,6 +365,9 @@ export class VideoBroker {
     const cur = this.activeJobId ? this.jobs.get(this.activeJobId) : null;
     if (cur?.playablePath && cur.playablePath.startsWith(this.cacheDir)) {
       keep.add(cur.playablePath);
+    }
+    if (cur?.hlsDir && cur.hlsDir.startsWith(this.cacheDir)) {
+      keep.add(cur.hlsDir);
     }
     return {
       cache: clearCacheDir(this.cacheDir, keep),
@@ -375,6 +394,16 @@ export class VideoBroker {
     return { path: job.playablePath, mime: job.streamMime || 'video/mp4' };
   }
 
+  getHlsFileTarget(jobId, fileName) {
+    const job = this.jobs.get(jobId);
+    if (!job || job.status === 'error' || !job.hlsDir) {
+      return null;
+    }
+    const full = path.join(job.hlsDir, fileName);
+    if (!fs.existsSync(full)) return null;
+    return { path: full };
+  }
+
   async open(inputPath, { waitReadyMs = 4000 } = {}) {
     const resolved = this.resolveInputPath(inputPath);
     if (!fs.existsSync(resolved)) {
@@ -388,7 +417,12 @@ export class VideoBroker {
     const probe = await probeVideo(resolved);
     const id = makeCacheKey(resolved, st.size, st.mtimeMs);
     const existing = this.jobs.get(id);
-    if (existing && existing.status === 'ready' && existing.playablePath && fs.existsSync(existing.playablePath)) {
+    if (
+      existing &&
+      existing.status === 'ready' &&
+      ((existing.streamMode === 'hls' && existing.hlsDir && isCompleteHlsCache(existing.hlsDir)) ||
+        (existing.playablePath && fs.existsSync(existing.playablePath)))
+    ) {
       this.activeJobId = id;
       this._recordRecent(existing);
       return this._serializeJob(existing);
@@ -401,6 +435,7 @@ export class VideoBroker {
     this._cancelActiveTranscode();
 
     const strategy = probe.compat?.strategy || 'transcode';
+    const useHls = strategy === 'transcode';
     const job = {
       id,
       name: path.basename(resolved),
@@ -419,8 +454,10 @@ export class VideoBroker {
       status: strategy === 'direct' ? 'ready' : 'transcoding',
       progress: strategy === 'direct' ? { percent: 100, speed: 'direct', fps: 0 } : { percent: 0, speed: '', fps: 0 },
       error: null,
+      streamMode: useHls ? 'hls' : 'range',
       playablePath: strategy === 'direct' ? resolved : null,
-      streamMime: strategy === 'direct' ? getMimeType(resolved) : 'video/mp4',
+      hlsDir: null,
+      streamMime: strategy === 'direct' ? getMimeType(resolved) : (useHls ? 'application/vnd.apple.mpegurl' : 'video/mp4'),
     };
 
     this.jobs.set(id, job);
@@ -428,6 +465,35 @@ export class VideoBroker {
     this._recordRecent(job);
 
     if (strategy === 'direct') {
+      return this._serializeJob(job);
+    }
+
+    if (useHls) {
+      const hlsDir = path.join(this.cacheDir, `${id}.hls`);
+      if (isCompleteHlsCache(hlsDir)) {
+        try {
+          const now = new Date();
+          fs.utimesSync(path.join(hlsDir, 'index.m3u8'), now, now);
+        } catch {}
+        job.hlsDir = hlsDir;
+        job.status = 'ready';
+        job.progress = { percent: 100, speed: 'cached', fps: 0, mode: 'hls' };
+        return this._serializeJob(job);
+      }
+
+      let resolveFirstSeg;
+      const firstSegPromise = new Promise(r => { resolveFirstSeg = r; });
+      const bgPromise = this._prepareJobCache(job, probe, {
+        hlsDir,
+        onFirstSegment: () => resolveFirstSeg?.(),
+      });
+      if (waitReadyMs > 0) {
+        await Promise.race([
+          bgPromise.catch(() => {}),
+          firstSegPromise,
+          new Promise(r => setTimeout(r, waitReadyMs)),
+        ]);
+      }
       return this._serializeJob(job);
     }
 
@@ -443,7 +509,7 @@ export class VideoBroker {
       return this._serializeJob(job);
     }
 
-    const bgPromise = this._prepareCacheMp4(job, probe, cachedMp4);
+    const bgPromise = this._prepareJobCache(job, probe, { cachedMp4 });
     if (waitReadyMs > 0) {
       await Promise.race([
         bgPromise.catch(() => {}),
@@ -453,17 +519,20 @@ export class VideoBroker {
     return this._serializeJob(job);
   }
 
-  async _prepareCacheMp4(job, probe, cachedMp4) {
-    const tmpMp4 = path.join(this.cacheDir, `${job.id}.${process.pid}.tmp.mp4`);
-    const cleanupTmp = () => {
+  async _prepareJobCache(job, probe, { cachedMp4 = null, hlsDir = null, onFirstSegment = null } = {}) {
+    const tmpMp4 = cachedMp4 ? path.join(this.cacheDir, `${job.id}.${process.pid}.tmp.mp4`) : null;
+    const cleanupAttempt = () => {
       try {
-        if (fs.existsSync(tmpMp4)) fs.unlinkSync(tmpMp4);
+        if (tmpMp4 && fs.existsSync(tmpMp4)) fs.unlinkSync(tmpMp4);
+        if (hlsDir) {
+          fs.rmSync(hlsDir, { recursive: true, force: true });
+          fs.mkdirSync(hlsDir, { recursive: true });
+        }
       } catch {}
     };
-    cleanupTmp();
 
     const attempts = [];
-    if (job.strategy === 'remux') {
+    if (job.strategy === 'remux' && !hlsDir) {
       attempts.push({ mode: 'remux', encoder: 'copy' });
     }
     attempts.push({ mode: 'transcode', encoder: 'h264_nvenc' });
@@ -472,34 +541,65 @@ export class VideoBroker {
     let lastErr = null;
     for (const att of attempts) {
       if (this.activeJobId !== job.id && job.status !== 'transcoding') break;
+      cleanupAttempt();
+      let segTimer = null;
+      let firstFired = false;
+      const checkFirstSeg = () => {
+        if (!hlsDir || firstFired) return;
+        if (hasReadyHlsSegment(hlsDir)) {
+          firstFired = true;
+          job.hlsDir = hlsDir;
+          onFirstSegment?.();
+        }
+      };
+
       try {
         const { child, promise } = runFfmpegAttempt({
           inputPath: job.sourcePath,
-          outputPath: tmpMp4,
+          outputPath: tmpMp4 || '',
           mode: att.mode,
           probe,
           encoder: att.encoder,
           durationSec: job.durationSec,
+          hlsDir,
           onProgress: p => {
-            job.progress = { ...p, encoder: att.encoder, mode: att.mode };
+            job.progress = { ...p, encoder: att.encoder, mode: hlsDir ? 'hls' : att.mode };
+            checkFirstSeg();
           },
         });
         this.activeFfmpegChild = child;
+        if (hlsDir) {
+          segTimer = setInterval(checkFirstSeg, 120);
+        }
         await promise;
+        if (segTimer) clearInterval(segTimer);
         this.activeFfmpegChild = null;
 
-        if (!fs.existsSync(tmpMp4) || fs.statSync(tmpMp4).size === 0) {
-          throw new Error('Produced empty MP4 file');
+        if (hlsDir) {
+          if (!isCompleteHlsCache(hlsDir)) {
+            throw new Error('Produced incomplete HLS stream');
+          }
+          job.hlsDir = hlsDir;
+          pruneCacheDir(this.cacheDir, undefined, new Set([hlsDir]));
+          onFirstSegment?.();
+        } else {
+          if (!fs.existsSync(tmpMp4) || fs.statSync(tmpMp4).size === 0) {
+            throw new Error('Produced empty MP4 file');
+          }
+          fs.renameSync(tmpMp4, cachedMp4);
+          pruneCacheDir(this.cacheDir, undefined, new Set([cachedMp4]));
+          job.playablePath = cachedMp4;
         }
-        fs.renameSync(tmpMp4, cachedMp4);
-        pruneCacheDir(this.cacheDir, undefined, new Set([cachedMp4]));
-        job.playablePath = cachedMp4;
         job.status = 'ready';
-        job.progress = { percent: 100, speed: att.encoder, fps: 0, mode: att.mode };
+        job.progress = { percent: 100, speed: att.encoder, fps: 0, mode: hlsDir ? 'hls' : att.mode };
         return;
       } catch (err) {
+        if (segTimer) clearInterval(segTimer);
         this.activeFfmpegChild = null;
-        cleanupTmp();
+        try {
+          if (tmpMp4 && fs.existsSync(tmpMp4)) fs.unlinkSync(tmpMp4);
+          if (hlsDir) fs.rmSync(hlsDir, { recursive: true, force: true });
+        } catch {}
         lastErr = err;
         if (err?.code === 'CANCELLED') {
           job.status = 'error';
@@ -566,9 +666,30 @@ export class VideoBroker {
       throw new Error('Output path must differ from source path');
     }
 
+    const st = fs.statSync(resolved);
     const probe = await probeVideo(resolved);
     const strategy = probe.compat?.strategy || 'transcode';
     const tmpDest = `${dest}.${process.pid}.tmp.mp4`;
+
+    // Reuse completed HLS cache if present so large videos export in seconds.
+    const hlsDir = path.join(this.cacheDir, `${makeCacheKey(resolved, st.size, st.mtimeMs)}.hls`);
+    if (isCompleteHlsCache(hlsDir)) {
+      try {
+        await remuxHlsToMp4(path.join(hlsDir, 'index.m3u8'), tmpDest, { hasAudio: probe.hasAudio });
+        fs.renameSync(tmpDest, dest);
+        const outStat = fs.statSync(dest);
+        return {
+          ok: true,
+          sourcePath: resolved,
+          outputPath: dest,
+          size: outStat.size,
+          encoder: 'hls-copy',
+          mode: 'remux',
+        };
+      } catch {
+        try { if (fs.existsSync(tmpDest)) fs.unlinkSync(tmpDest); } catch {}
+      }
+    }
 
     const attempts = [];
     if (strategy === 'remux' || strategy === 'direct') {

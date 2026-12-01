@@ -137,27 +137,52 @@ describe('ffmpeg probing, transcoding & HTTP Range bridge/sidecar', () => {
     assert.equal(probe.compat.strategy, 'transcode');
   });
 
-  it('transcodes AVI to cached H.264/AAC MP4 and streams HTTP 206 Range via bridge and sidecar', async () => {
+  it('transcodes AVI to HLS segments and streams via bridge and sidecar, plus Range on direct MP4', async () => {
     const state = await broker.open(sampleAvi, { waitReadyMs: 15000 });
     assert.equal(state.open, true);
-    assert.equal(state.status, 'ready');
+    assert.equal(state.streamMode, 'hls');
     assert.equal(state.playableReady, true);
-    assert.equal(state.streamMime, 'video/mp4');
+    assert.equal(state.streamMime, 'application/vnd.apple.mpegurl');
+    assert.ok(state.hlsPath);
 
-    const unauth = await fetch(`http://127.0.0.1:${bridge.port}/api/stream/${encodeURIComponent(state.id)}`);
+    // Wait for background transcode completion if still finishing last segment.
+    const deadline = Date.now() + 10000;
+    let cur = state;
+    while (cur.status === 'transcoding' && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 150));
+      cur = broker.status();
+    }
+    assert.equal(cur.status, 'ready');
+
+    const unauth = await fetch(`http://127.0.0.1:${bridge.port}/api/hls/${encodeURIComponent(state.id)}/index.m3u8`);
     assert.equal(unauth.status, 401);
 
-    const rangeResp = await fetch(
-      `http://127.0.0.1:${bridge.port}/api/stream/${encodeURIComponent(state.id)}?token=${encodeURIComponent(bridge.token)}`,
-      { headers: { Range: 'bytes=0-1023' } }
+    const traversal = await fetch(
+      `http://127.0.0.1:${bridge.port}/api/hls/${encodeURIComponent(state.id)}/..%2Fsecret.txt?token=${encodeURIComponent(bridge.token)}`
     );
-    assert.equal(rangeResp.status, 206);
-    assert.equal(rangeResp.headers.get('accept-ranges'), 'bytes');
-    assert.match(rangeResp.headers.get('content-range') || '', /^bytes 0-1023\/\d+$/);
-    const slice = Buffer.from(await rangeResp.arrayBuffer());
-    assert.equal(slice.length, 1024);
+    assert.equal(traversal.status, 403);
 
-    // Sidecar HTML injection + proxy /api/call & /api/stream Range & /api/frame
+    const m3u8Resp = await fetch(
+      `http://127.0.0.1:${bridge.port}/api/hls/${encodeURIComponent(state.id)}/index.m3u8?token=${encodeURIComponent(bridge.token)}`
+    );
+    assert.equal(m3u8Resp.status, 200);
+    assert.match(m3u8Resp.headers.get('content-type') || '', /mpegurl/i);
+    const m3u8Text = await m3u8Resp.text();
+    assert.ok(m3u8Text.includes('#EXTM3U'));
+    assert.ok(m3u8Text.includes('seg_00000.ts'));
+    assert.ok(m3u8Text.includes('#EXT-X-ENDLIST'));
+
+    const segRangeResp = await fetch(
+      `http://127.0.0.1:${bridge.port}/api/hls/${encodeURIComponent(state.id)}/seg_00000.ts?token=${encodeURIComponent(bridge.token)}`,
+      { headers: { Range: 'bytes=0-187' } }
+    );
+    assert.equal(segRangeResp.status, 206);
+    assert.equal(segRangeResp.headers.get('accept-ranges'), 'bytes');
+    const segSlice = Buffer.from(await segRangeResp.arrayBuffer());
+    assert.equal(segSlice.length, 188);
+    assert.equal(segSlice[0], 0x47); // MPEG-TS sync byte
+
+    // Sidecar HTML injection + proxy /api/call, /api/hls, and /api/frame
     const htmlResp = await fetch(`http://127.0.0.1:${sidecarPort}/`);
     assert.equal(htmlResp.status, 200);
     const htmlText = await htmlResp.text();
@@ -174,29 +199,37 @@ describe('ffmpeg probing, transcoding & HTTP Range bridge/sidecar', () => {
     assert.equal(callJson.ok, true);
     assert.equal(callJson.result.id, state.id);
 
-    const sidecarStream = await fetch(`http://127.0.0.1:${sidecarPort}/api/stream/${encodeURIComponent(state.id)}`, {
-      headers: { Range: 'bytes=0-511' },
-    });
-    assert.equal(sidecarStream.status, 206);
-    const sidecarBuf = Buffer.from(await sidecarStream.arrayBuffer());
-    assert.equal(sidecarBuf.length, 512);
-    assert.deepEqual(sidecarBuf, slice.subarray(0, 512));
+    const sidecarM3u8 = await fetch(`http://127.0.0.1:${sidecarPort}/api/hls/${encodeURIComponent(state.id)}/index.m3u8`);
+    assert.equal(sidecarM3u8.status, 200);
+    assert.equal(await sidecarM3u8.text(), m3u8Text);
 
     const frameResp = await fetch(`http://127.0.0.1:${sidecarPort}/api/frame/${encodeURIComponent(state.id)}?t=0.4`);
     assert.equal(frameResp.status, 200);
     assert.equal(frameResp.headers.get('content-type'), 'image/png');
     const pngBuf = Buffer.from(await frameResp.arrayBuffer());
     assert.deepEqual(pngBuf.subarray(0, 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    // Direct MP4 HTTP 206 Range streaming
+    const mp4State = await broker.open(sampleMp4, { waitReadyMs: 5000 });
+    assert.equal(mp4State.streamMode, 'range');
+    assert.equal(mp4State.status, 'ready');
+    const mp4Range = await fetch(`http://127.0.0.1:${sidecarPort}/api/stream/${encodeURIComponent(mp4State.id)}`, {
+      headers: { Range: 'bytes=0-1023' },
+    });
+    assert.equal(mp4Range.status, 206);
+    assert.equal((await mp4Range.arrayBuffer()).byteLength, 1024);
   });
 
-  it('remuxes MKV (h264/aac) and converts AVI to standalone MP4', async () => {
+  it('remuxes MKV (h264/aac) and converts AVI to standalone MP4 using HLS cache', async () => {
     const mkvState = await broker.open(sampleRemuxMkv, { waitReadyMs: 10000 });
     assert.equal(mkvState.status, 'ready');
     assert.equal(mkvState.strategy, 'remux');
+    assert.equal(mkvState.streamMode, 'range');
 
     const outMp4 = path.join(tmpRoot, 'converted_output.mp4');
     const conv = await broker.convertToMp4(sampleAvi, outMp4);
     assert.equal(conv.ok, true);
+    assert.equal(conv.encoder, 'hls-copy');
     assert.ok(fs.existsSync(outMp4));
     const probedOut = await probeVideo(outMp4);
     assert.equal(probedOut.vcodec, 'h264');
@@ -265,7 +298,8 @@ describe('MCP stdio protocol end-to-end', () => {
       arguments: { path: sampleCyrillicAvi },
     });
     assert.notEqual(openRes.isError, true);
-    assert.equal(openRes.structuredContent.status, 'ready');
+    assert.ok(['ready', 'transcoding'].includes(openRes.structuredContent.status));
+    assert.equal(openRes.structuredContent.streamMode, 'hls');
     assert.equal(openRes.structuredContent.playableReady, true);
 
     const snapRes = await client.callTool({
